@@ -22,7 +22,8 @@
       --hair:rgba(235,235,245,.18); --bar:rgba(28,28,30,.72); }
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html,body{margin:0;height:100%;background:var(--bg);color:var(--label);overflow:hidden}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--label);overflow:hidden;
+    -webkit-text-size-adjust:100%;text-size-adjust:100%;touch-action:manipulation}
   #map{position:absolute;inset:0}
   .bar{position:absolute;left:0;right:0;z-index:5;background:var(--bar);
     backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px)}
@@ -181,6 +182,12 @@ const baseSources = {
   calle:{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,attribution:'OpenStreetMap'}
 };
 
+// Evita que el pellizco de dos dedos haga zoom de TODA la página en iOS
+// (Safari ignora user-scalable=no). El mapa usa eventos touch propios, no gesture,
+// así que seguir bloqueando estos no afecta el pellizco del mapa.
+['gesturestart','gesturechange','gestureend'].forEach(ev=>
+  document.addEventListener(ev,e=>e.preventDefault(),{passive:false}));
+
 const map = new maplibregl.Map({
   container:'map',
   style:{version:8, glyphs:'https://fonts.openmaptiles.org/{fontstack}/{range}.pbf', sources:{
@@ -241,6 +248,7 @@ document.getElementById('baseSeg').addEventListener('click',e=>{
 const sheets=['shLayers','shList','shExport'];
 function openSheet(id){sheets.forEach(s=>document.getElementById(s).classList.toggle('open',s===id))}
 function closeSheets(){sheets.forEach(s=>document.getElementById(s).classList.remove('open'))}
+function anySheetOpen(){return sheets.some(s=>document.getElementById(s).classList.contains('open'))}
 document.querySelectorAll('.sheet').forEach(sh=>sh.querySelector('.grip').onclick=()=>sh.classList.remove('open'));
 
 // ---------- modes ----------
@@ -259,6 +267,7 @@ document.getElementById('tMeasure').onclick=()=>setMode('measure');
 
 // ---------- pins ----------
 map.on('click',e=>{
+  if(anySheetOpen()){closeSheets();return;}
   if(mode==='pin'){
     const nota=prompt('Nota del pin (opcional):','')??'';
     pines.push({lng:+e.lngLat.lng.toFixed(6),lat:+e.lngLat.lat.toFixed(6),nota,ts:Date.now()});

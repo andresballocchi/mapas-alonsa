@@ -3,7 +3,7 @@
 //  - TILES: tiles de mapa base ya vistos → quedan offline.
 //  - CONTENT: lo que el usuario descarga desde la app (planos, polígonos,
 //    Sentinel, PDF…). Lo gestiona la página; aquí sólo se preserva y se sirve.
-const SHELL = 'ma-shell-v5';
+const SHELL = 'ma-shell-v6';
 const TILES = 'ma-tiles-v1';
 const CONTENT = 'ma-content-v1';
 const KEEP = [SHELL, TILES, CONTENT];
