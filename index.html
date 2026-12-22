@@ -83,6 +83,12 @@
   #btnSen{bottom:calc(env(safe-area-inset-bottom) + 128px)}
   #btnRot{bottom:calc(env(safe-area-inset-bottom) + 180px);padding:0}
   #btnRot svg{display:block;margin:auto;transition:transform .08s linear}
+  #opbar{position:fixed;left:10px;top:50%;transform:translateY(-50%);z-index:6;display:none;flex-direction:column;align-items:center;gap:8px;
+    background:var(--bar);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);color:var(--label);
+    border-radius:18px;padding:12px 8px;box-shadow:0 2px 10px rgba(0,0,0,.18)}
+  #opbar svg{display:block}
+  #opRange{writing-mode:vertical-lr;direction:rtl;-webkit-appearance:slider-vertical;width:26px;height:150px;accent-color:var(--accent)}
+  #opval{font-size:11px;font-weight:700;min-width:30px;text-align:center;font-variant-numeric:tabular-nums}
   .grp{font-size:12px;font-weight:600;color:var(--label2);text-transform:uppercase;letter-spacing:.03em;margin:14px 2px 2px}
   .row .opac{flex-basis:100%;margin-top:6px}
   #tlbar{position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 70px);z-index:7;display:none;
@@ -201,6 +207,11 @@
 <button id="btnRot" class="fab" title="Orientación — tocar para volver al norte (gira con dos dedos)"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><g id="rotNeedle"><path d="M13 3 L17 14 L13 11 L9 14 Z" fill="#ff3b30"/><path d="M13 23 L9 12 L13 15 L17 12 Z" fill="#8e8e93"/></g><text x="13" y="2.2" text-anchor="middle" font-size="4.2" font-weight="700" fill="currentColor">N</text></svg></button>
 <button id="btnSen" class="fab" title="Satélite Sentinel-2 en vivo">S2</button>
 <button id="btn3d" class="fab">3D</button>
+<div id="opbar" title="Transparencia del plano superpuesto">
+  <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="6.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M9 2.4 a6.6 6.6 0 0 1 0 13.2 Z" fill="currentColor"/></svg>
+  <input id="opRange" type="range" min="0" max="100" aria-label="Transparencia del plano">
+  <span id="opval">90%</span>
+</div>
 <div class="toast" id="toast"></div>
 
 <div id="pdfOv">
@@ -794,7 +805,7 @@ function unrenderImp(o){const L=impLive[o.id];if(!L)return;L.lids.forEach(l=>{if
   if(map.getSource(L.sid))map.removeSource(L.sid);if(L.url)URL.revokeObjectURL(L.url);delete impLive[o.id];}
 async function removeImp(o){unrenderImp(o);if(transpCache[o.id]){URL.revokeObjectURL(transpCache[o.id]);delete transpCache[o.id];}await IDB.del(o.id);IMP=IMP.filter(x=>x.id!==o.id);}
 async function loadImported(){try{IMP=(await IDB.all())||[];}catch(e){IMP=[];console.warn('idb',e);}
-  IMP.sort((a,b)=>a.ts-b.ts);IMP.forEach(o=>{if(o.vis!==false)renderImp(o)});}
+  IMP.sort((a,b)=>a.ts-b.ts);IMP.forEach(o=>{if(o.vis!==false)renderImp(o)});syncOpacityBar();}
 
 // ---------- visor de PDF propio (offline, funciona en iPhone) ----------
 if(window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc='vendor/pdf.worker.min.js';
@@ -870,6 +881,17 @@ const rotSvg=document.querySelector('#btnRot svg');
 function syncCompass(){ const b=map.getBearing(); rotSvg.style.transform='rotate('+(-b)+'deg)'; document.getElementById('btnRot').classList.toggle('on',Math.abs(b)>0.5||map.getPitch()>1); }
 map.on('rotate',syncCompass); map.on('pitch',syncCompass); map.on('load',syncCompass);
 document.getElementById('btnRot').onclick=()=>map.easeTo({bearing:0,duration:500});
+// --- Barra de transparencia del plano superpuesto (controla el plano visible de más arriba) ---
+function activeOverlay(){ for(let i=IMP.length-1;i>=0;i--){const o=IMP[i]; if(o.type==='image'&&impLive[o.id]&&o.vis!==false)return o;} return null; }
+function syncOpacityBar(){ const bar=document.getElementById('opbar'),o=activeOverlay();
+  if(!o){ bar.style.display='none'; return; }
+  bar.style.display='flex'; bar.dataset.id=o.id;
+  const v=Math.round((o.opacity??.9)*100); document.getElementById('opRange').value=v; document.getElementById('opval').textContent=v+'%'; }
+(function(){ const r=document.getElementById('opRange');
+  r.oninput=e=>{ const o=IMP.find(x=>x.id===document.getElementById('opbar').dataset.id); if(!o)return;
+    o.opacity=+e.target.value/100; if(impLive[o.id])map.setPaintProperty('ui_'+o.id,'raster-opacity',o.opacity);
+    document.getElementById('opval').textContent=e.target.value+'%'; };
+  r.onchange=()=>{ const o=IMP.find(x=>x.id===document.getElementById('opbar').dataset.id); if(o)IDB.put(o); }; })();
 document.getElementById('d3Toggle').onclick=()=>set3D(!d3);
 document.getElementById('d3Exag').oninput=(e)=>{exag=+e.target.value/10; if(d3)map.setTerrain({source:'terrain',exaggeration:exag});};
 
@@ -980,9 +1002,10 @@ function buildContentList(){
     }
     const rm=mk('Quitar','red'); rm.onclick=async()=>{await removeImp(o);buildContentList();toast('Eliminado del dispositivo');}; act.appendChild(rm);
     if(o.type==='image'&&impLive[o.id]){ const sl=document.createElement('input'); sl.type='range';sl.min=0;sl.max=100;sl.value=Math.round((o.opacity??.9)*100);sl.className='opac';
-      sl.oninput=e=>{o.opacity=+e.target.value/100;map.setPaintProperty('ui_'+o.id,'raster-opacity',o.opacity)};
+      sl.oninput=e=>{o.opacity=+e.target.value/100;map.setPaintProperty('ui_'+o.id,'raster-opacity',o.opacity);syncOpacityBar()};
       sl.onchange=()=>IDB.put(o); row.appendChild(sl); }
   });
+  syncOpacityBar();
   // --- Sentinel en vivo ---
   const sg=document.createElement('div'); sg.className='grp'; sg.textContent='Satélite en vivo (Sentinel-2)'; el.appendChild(sg);
   const sr=document.createElement('div'); sr.className='row';
