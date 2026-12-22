@@ -730,12 +730,19 @@ async function geopdfOverlay(f){
   if(!(TL&&TR&&BR&&BL))return null;
   const blob=await new Promise(r=>crop.toBlob(r,'image/png'));
   if(!blob)return null;
-  const ct=document.createElement('canvas');ct.width=cw;ct.height=ch;ct.getContext('2d').drawImage(crop,0,0);
-  keyWhite(ct);
-  const blobT=await new Promise(r=>ct.toBlob(r,'image/png'));
   const o={id:newId(),name:f.name.replace(/\.pdf$/i,''),type:'image',corners:[TL,TR,BR,BL],
-    blob,blobT,mime:'image/png',opacity:.95,vis:true,transp:false,ts:Date.now(),pdf:f};
+    blob,mime:'image/png',opacity:.95,vis:true,transp:false,ts:Date.now(),pdf:f};
   await IDB.put(o);return o;
+}
+// Versión del plano con el fondo quitado, generada al vuelo (en memoria, no se guarda) la primera vez que se activa
+const transpCache={};
+async function makeTranspURL(o){
+  if(transpCache[o.id])return transpCache[o.id];
+  const img=await createImageBitmap(o.blob);
+  const c=document.createElement('canvas');c.width=img.width;c.height=img.height;
+  c.getContext('2d').drawImage(img,0,0); keyWhite(c);
+  const b=await new Promise(r=>c.toBlob(r,'image/png'));
+  const u=URL.createObjectURL(b); transpCache[o.id]=u; return u;
 }
 // Quita el fondo blanco/casi blanco del plano (deja líneas y rellenos de color), para ver el satélite por debajo
 function keyWhite(cv){
@@ -767,11 +774,12 @@ function renderImp(o){
   if(impLive[o.id]||o.type==='pdf')return;
   const before=map.getLayer('imp-fill')?'imp-fill':undefined;
   if(o.type==='image'){
-    const url=URL.createObjectURL(o.transp&&o.blobT?o.blobT:o.blob),sid='ui_'+o.id;
+    const url=URL.createObjectURL(o.blob),sid='ui_'+o.id;
     map.addSource(sid,{type:'image',url,coordinates:o.corners});
     map.addLayer({id:sid,type:'raster',source:sid,paint:{'raster-opacity':o.opacity??.9}},before);
     if(o.vis===false)map.setLayoutProperty(sid,'visibility','none');
     impLive[o.id]={sid,lids:[sid],url};
+    if(o.transp)makeTranspURL(o).then(tu=>{const s=map.getSource(sid);if(s)s.updateImage({url:tu,coordinates:o.corners});}).catch(e=>console.warn('transp',e));
   }else{
     const sid='uv_'+o.id,col='#5856d6';
     map.addSource(sid,{type:'geojson',data:o.geojson});
@@ -784,7 +792,7 @@ function renderImp(o){
 }
 function unrenderImp(o){const L=impLive[o.id];if(!L)return;L.lids.forEach(l=>{if(map.getLayer(l))map.removeLayer(l)});
   if(map.getSource(L.sid))map.removeSource(L.sid);if(L.url)URL.revokeObjectURL(L.url);delete impLive[o.id];}
-async function removeImp(o){unrenderImp(o);await IDB.del(o.id);IMP=IMP.filter(x=>x.id!==o.id);}
+async function removeImp(o){unrenderImp(o);if(transpCache[o.id]){URL.revokeObjectURL(transpCache[o.id]);delete transpCache[o.id];}await IDB.del(o.id);IMP=IMP.filter(x=>x.id!==o.id);}
 async function loadImported(){try{IMP=(await IDB.all())||[];}catch(e){IMP=[];console.warn('idb',e);}
   IMP.sort((a,b)=>a.ts-b.ts);IMP.forEach(o=>{if(o.vis!==false)renderImp(o)});}
 
@@ -959,7 +967,7 @@ function buildContentList(){
     else{
       const ir=mk('Ir'); ir.onclick=()=>{if(!impLive[o.id]){o.vis=true;renderImp(o)}const b=impBounds(o);if(b)map.fitBounds(b,{padding:60,maxZoom:16});closeSheets();}; act.appendChild(ir);
       if(o.pdf){ const op=mk('PDF'); op.onclick=()=>openPDF(o.pdf,o.name); act.appendChild(op); }
-      if(o.blobT){ const fb=mk(o.transp?'Fondo blanco':'Fondo transparente');
+      if(o.pdf){ const fb=mk(o.transp?'Fondo blanco':'Fondo transparente');
         fb.onclick=async()=>{ o.transp=!o.transp; const vis=o.vis;
           if(impLive[o.id]){ unrenderImp(o); o.vis=vis; renderImp(o); }
           await IDB.put(o); buildContentList(); }; act.appendChild(fb); }
